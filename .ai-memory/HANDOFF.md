@@ -1,7 +1,8 @@
-# Handoff — H1a concluído (Cranelift)
-> Último agente: claude-code@2026-11-26
-- Meta: PLAN.md fechado (T1–T8). Branch `feat/cranelift-h1a`, PR aberto contra main.
-- Feito: T6 (JIT em `project()`: 1 thread, ≥7 ops, ≥200k linhas), guarda de profundidade 128 (eval, jit, executor), JIT vetorial aarch64 (`docs/RESULTS-H1A-VEC.md`), revisão Fable incorporada.
-- Testes: `cd engine && cargo test` = 225 unit + 36 e2e + 7 jit_diff + 1 doctest; clippy -D warnings e fmt limpos.
-- Não verificado: x86/AVX, custo de compilação a frio no executor, causa dos bits de NaN, se o ganho vetorial é SIMD ou só menos iterações.
-- Pendente: desenrolar laço escalar em 2 linhas (isola SIMD); `optimize`/Clone/Drop sem guarda de profundidade; `AdaptiveTier` não usado.
+# Handoff — crate `packed/` (colunas comprimidas)
+> Último agente: claude-code@2026-11-29
+- Meta: filtros/agregações direto em colunas FOR+bitpack, dicionário, RLE (plano em ~/.claude/plans, passos 1–8 feitos).
+- Branch: `feat/packed-scan`, PR aberto contra main.
+- Testes: `cd packed && cargo test` = 28 testes, 0 divergências nos diferenciais; clippy e fmt limpos.
+- Resultado: `docs/RESULTS-PACKED.md`. H-P1 e H-P2 passam; margens com baseline justo ~7,5x e ~3,8x (largura 16), não 23x e 6,8x.
+- Não verificado: x86/AVX2, Miri, larguras 3,5–7,9–15,17–31,33–63 usam laço escalar, RLE/dict sem benchmark.
+- Próximo: braços NEON/decodificador especializado dentro do `packed_bench`; kernels p/ larguras ímpares.
