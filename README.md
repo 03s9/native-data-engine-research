@@ -12,6 +12,7 @@ Pesquisa e protótipo de um motor analítico nativo em **Rust**: especificação
 | Harness de verificação | 23/23 testes adversariais | [`verification/`](verification/) |
 | Motor MVP | Executa filtro, projeção, agregação, join e ordenação com spill; sem parser SQL | [`engine/`](engine/) |
 | JIT Cranelift | Experimento H1a concluído: só compensa com ≥ 7 operadores; vetorial (aarch64) 1,5–2x mais rápido que o escalar sem `Mul` Int64 | [RESULTS-H1A](docs/RESULTS-H1A.md), [RESULTS-H1A-VEC](docs/RESULTS-H1A-VEC.md) |
+| Filtros em colunas comprimidas (`packed/`) | FOR + bit-packing com kernel NEON, dicionário e RLE; 2,7x a 12x mais rápido que decodificar e varrer, ~4x (largura 16) que varredura NEON sem compressão, em um laptop | [RESULTS-PACKED](docs/RESULTS-PACKED.md) |
 | LLVM, x86/AVX-512, TPC-H, ClickBench | **Fora de escopo / não feitos**. Medidas são de um único laptop Apple Silicon | — |
 
 ## Início rápido
@@ -24,6 +25,8 @@ cd native-data-engine-research/engine
 cargo test                                   # 225 unitários + 36 e2e + 7 diferenciais do JIT + 1 doctest
 cargo run --release --bin ndq -- demo        # 1M linhas: filtro, group-by, join+top5
 cargo run --release --bin h1a -- --csv /tmp/h1a.csv   # reproduz o experimento H1a neste computador
+cd ../packed && cargo test                   # crate de colunas comprimidas (28 testes)
+cargo run --release --bin packed_bench -- --csv /tmp/packed.csv
 ```
 
 ## Decisões arquiteturais
