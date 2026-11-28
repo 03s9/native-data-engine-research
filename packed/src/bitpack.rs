@@ -67,6 +67,18 @@ impl PackedColumn {
         out
     }
 
+    /// Decodes block `b` (rows `b * BLOCK..`) into `out` with the same per-code decoder as `decode`, and
+    /// returns the block's row count. Lets a caller decode-then-scan without allocating 8 bytes per row.
+    pub fn decode_block(&self, b: usize, out: &mut [i64; BLOCK]) -> usize {
+        let blk = self.blocks[b];
+        let n = self.block_len(b);
+        let codes = &self.words[blk.word_off..];
+        for (i, o) in out[..n].iter_mut().enumerate() {
+            *o = blk.base.wrapping_add(get_code(codes, blk.width, i) as i64);
+        }
+        n
+    }
+
     pub fn len(&self) -> usize {
         self.len
     }
@@ -269,6 +281,19 @@ mod tests {
             let v: Vec<i64> = (0..n).map(|_| rng.gen()).collect();
             assert_roundtrip(&v);
         }
+    }
+
+    #[test]
+    fn decode_block_matches_decode() {
+        let values: Vec<i64> = (0..2500).map(|i| (i * 7919) % 3001 - 1500).collect();
+        let col = PackedColumn::encode(&values);
+        let mut buf = [0i64; BLOCK];
+        let mut all = Vec::new();
+        for b in 0..values.len().div_ceil(BLOCK) {
+            let n = col.decode_block(b, &mut buf);
+            all.extend_from_slice(&buf[..n]);
+        }
+        assert_eq!(all, values);
     }
 
     #[test]
