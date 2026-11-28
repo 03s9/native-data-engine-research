@@ -1,0 +1,11 @@
+[package]
+name = "packed"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Filters and aggregates on compressed columns (FOR + bit-packing, dictionary, RLE) without decoding"
+
+[dependencies]
+
+[dev-dependencies]
+rand = "0.8"
