@@ -404,7 +404,7 @@ fn main() -> BoxResult<()> {
         "Mode: {} | reps {reps} (+warm-up) per point, median reported | K calibrated so a region is ~1 ms on the fastest arm | N grid {ns:?}",
         if opts.quick { "quick" } else { "full" }
     );
-    println!("c kernel per width: 1 word ops (no NEON), 4/8/16/32/64 NEON lanes; unlisted widths would use the scalar loop");
+    println!("c kernel per width: 1 word ops (no NEON), 2/4/8/16/32/64 NEON lanes; unlisted widths would use the scalar loop");
     println!("GB/s c = packed_bytes / time(c); GB/s a = 8N / time(a). ratio = 8N / packed_bytes.");
 
     let mut rows = Vec::new();

@@ -2,6 +2,11 @@
 
 **Veredito.** As duas hipóteses passam na regra registrada antes de medir, nas duas execuções completas e com margem larga.
 H-P1: o menor `b2/c` em largura ≤ 16 foi **23,3x** (piso da regra: 1,5x). H-P2: o menor `a/c` em 64M e largura ≤ 16 foi **6,8x** (piso: 1,2x).
+**Margens com baselines justos (revisão independente, controle feito uma vez, máquina ocupada, load 6,25, 64M linhas, largura 16):**
+H-P2 contra uma varredura NEON de `Vec<i64>`: **~3,8x** (largura 8: ~7x; largura 32: ~1,9–2,0x; largura 64: ~1,0x, o mesmo kernel nos mesmos bytes).
+H-P1 contra decodificador especializado por largura + varredura NEON: **~7,5x** (largura 8: ~11,8x). O piso inferido com decodificador gratuito é ≥ 2,7x em largura 16.
+As duas hipóteses seguem passando; os números de 23,3x e 6,8x acima são em boa parte artefato de baseline fraco. Esse controle não está no repositório como código.
+
 **Mas a regra, como foi escrita, não testou a tese de que ler menos bytes ganha quando a varredura é limitada pela memória.**
 Os dois baselines são limitados por CPU: `a` custa ~0,20 ns por tupla (~41 GB/s) em **todo** N, de 64K (cabe no cache) a 64M, e
 `b2` custa ~0,66 ns por tupla em todo N e toda largura. As razões medem sobretudo a qualidade dos kernels (NEON especializado contra
@@ -146,7 +151,7 @@ uma largura estreita ficando mais rápida com N grande; o que muda é o denomina
 - Dados sintéticos: distribuição de códigos fixada para controlar a seletividade (valor máximo com probabilidade s, senão uniforme abaixo dele),
   blocos com largura exata, sem NULLs. Saída alocada por chamada em todos os braços.
 - Só `Gt` e `Eq` foram cronometrados; os outros quatro operadores passam pelos mesmos três primitivos mais uma inversão de palavra.
-- K é calibrado no braço mais rápido; em 64M, K = 1 a 3, então cada amostra de `c` é uma região de ~1 ms ou menos.
+- K é calibrado no braço mais rápido; em 64M, K = 1 a 4, e cada amostra de `c` leva de 1 a 7 ms.
 - Micro-resultados de RLE e dicionário não foram medidos (opcionais).
 - Dados brutos: `docs/results/packed-run{1,2}.csv` e `.txt` (a primeira linha do `.txt` é o `uptime`).
   Reproduzir: `cd packed && cargo build --release --bin packed_bench && ./target/release/packed_bench --csv saida.csv`.
@@ -154,5 +159,4 @@ uma largura estreita ficando mais rápida com N grande; o que muda é o denomina
 ## Consequência para o plano
 
 A regra manda seguir, mas a tese de memória continua sem teste direto. Os próximos controles mais baratos, nesta ordem:
-(1) um braço `a` com NEON sobre `Vec<i64>`, que diria quanto de H-P2 é compressão; (2) um decodificador especializado por largura para `b2`,
-que diria se H-P1 sobrevive a um baseline decente; (3) kernels para larguras ímpares ou um desempacotador genérico vetorizado.
+(1) e (2) já foram medidos pela revisão (ver o veredito no topo); falta colocá-los no `packed_bench`; (3) kernels para larguras ímpares ou um desempacotador genérico vetorizado.
