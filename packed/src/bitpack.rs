@@ -4,9 +4,10 @@
 //! and codes `value - base` are packed little-endian into `words[word_off..]`. Values never cross a block
 //! boundary; inside a block a code may span two adjacent words.
 //!
-//! `filter_cmp` compares codes against a translated rhs and never decodes. `filter_cmp_decoded` is the oracle.
+//! `filter_cmp` compares codes against a translated rhs and never decodes (NEON where available);
+//! `filter_cmp_scalar` is the scalar reference kernel and `filter_cmp_decoded` the oracle.
 
-use crate::{bitmap::Bitmap, Cmp};
+use crate::{bitmap::Bitmap, simd::Neon, Cmp};
 
 pub const BLOCK: usize = 1024;
 
@@ -74,6 +75,11 @@ impl PackedColumn {
         self.len == 0
     }
 
+    /// Bit width of each block, in block order.
+    pub fn block_widths(&self) -> impl Iterator<Item = u32> + '_ {
+        self.blocks.iter().map(|b| b.width)
+    }
+
     /// Payload bytes: packed words plus `HEADER_BYTES` per block.
     pub fn packed_bytes(&self) -> usize {
         self.words.len() * 8 + self.blocks.len() * HEADER_BYTES
@@ -86,8 +92,19 @@ impl PackedColumn {
         blk.base.wrapping_add(code as i64)
     }
 
-    /// Scalar kernel on packed codes. Output bit `i` is set iff `value[i] op rhs`.
+    /// Compare-on-codes filter. Output bit `i` is set iff `value[i] op rhs`. Uses the NEON kernel when it
+    /// is detected at runtime (aarch64) and the block width has one (see `simd.rs`); otherwise identical to
+    /// `filter_cmp_scalar`.
     pub fn filter_cmp(&self, op: Cmp, rhs: i64) -> Bitmap {
+        self.filter_with(op, rhs, Neon::detect())
+    }
+
+    /// Scalar reference kernel on packed codes: one `get_code` per row, no SIMD.
+    pub fn filter_cmp_scalar(&self, op: Cmp, rhs: i64) -> Bitmap {
+        self.filter_with(op, rhs, None)
+    }
+
+    fn filter_with(&self, op: Cmp, rhs: i64, neon: Option<Neon>) -> Bitmap {
         let mut bm = Bitmap::new(self.len);
         let out = bm.words_mut();
         for (b, blk) in self.blocks.iter().enumerate() {
@@ -111,8 +128,14 @@ impl PackedColumn {
                 continue;
             }
             let r = r as u64;
-            let codes = &self.words[blk.word_off..];
-            for i in 0..n {
+            let codes =
+                &self.words[blk.word_off..blk.word_off + (n * blk.width as usize).div_ceil(64)];
+            // Blocks start at multiples of 64 rows, so group g of the block is output word row0 / 64 + g.
+            let done = match neon {
+                Some(neon) => neon.groups(codes, blk.width, n / 64, op, r, &mut out[row0 / 64..]),
+                None => 0,
+            };
+            for i in done..n {
                 if cmp_code(op, get_code(codes, blk.width, i), r) {
                     let row = row0 + i;
                     out[row / 64] |= 1u64 << (row % 64);

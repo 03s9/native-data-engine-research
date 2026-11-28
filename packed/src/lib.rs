@@ -3,6 +3,7 @@ pub mod bitmap;
 pub mod bitpack;
 pub mod dict;
 pub mod rle;
+mod simd;
 
 pub use bitmap::Bitmap;
 
