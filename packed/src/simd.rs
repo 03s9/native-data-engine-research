@@ -171,6 +171,10 @@ mod neon {
     // On little-endian, code i (bits i*width.. of the word stream) is lane i of the u8/u16/u32/u64 view
     // for widths 8..64, and bits (i % (8/width))*width of byte i/(8/width) for widths 2 and 4.
     // NEON availability is guaranteed by `groups_neon`'s precondition (these are inlined into it).
+    //
+    // SAFETY (`cmp*`, `narrow*`, `bits64`): `unsafe fn` only because NEON intrinsics are; they take and return
+    // vector values and touch no memory, except `bits64`, whose single `vld1q_u8` reads the 16-byte constant
+    // `WEIGHTS` (in bounds, u8 needs no alignment). NEON availability as above.
 
     #[inline(always)]
     unsafe fn cmp8<const B: u8>(a: uint8x16_t, r: uint8x16_t) -> uint8x16_t {
