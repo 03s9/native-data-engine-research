@@ -12,7 +12,7 @@ Pesquisa e protótipo de um motor analítico nativo em **Rust**: especificação
 | Harness de verificação | 23/23 testes adversariais | [`verification/`](verification/) |
 | Motor MVP | Executa filtro, projeção, agregação, join e ordenação com spill; sem parser SQL | [`engine/`](engine/) |
 | JIT Cranelift | Experimento H1a concluído: só compensa com ≥ 7 operadores; vetorial (aarch64) 1,5–2x mais rápido que o escalar sem `Mul` Int64 | [RESULTS-H1A](docs/RESULTS-H1A.md), [RESULTS-H1A-VEC](docs/RESULTS-H1A-VEC.md) |
-| Filtros em colunas comprimidas (`packed/`) | FOR + bit-packing com kernel NEON, dicionário e RLE; 2,7x a 12x mais rápido que decodificar e varrer, ~4x (largura 16) que varredura NEON sem compressão, em um laptop | [RESULTS-PACKED](docs/RESULTS-PACKED.md) |
+| Filtros em colunas comprimidas (`packed/`) | FOR + bit-packing com kernel NEON, dicionário e RLE; em largura 16: ~7,5x mais rápido que decodificar e varrer e ~3,8x que uma varredura NEON sem compressão (um laptop, medido uma vez com baseline justo) | [RESULTS-PACKED](docs/RESULTS-PACKED.md) |
 | LLVM, x86/AVX-512, TPC-H, ClickBench | **Fora de escopo / não feitos**. Medidas são de um único laptop Apple Silicon | — |
 
 ## Início rápido
@@ -27,6 +27,42 @@ cargo run --release --bin ndq -- demo        # 1M linhas: filtro, group-by, join
 cargo run --release --bin h1a -- --csv /tmp/h1a.csv   # reproduz o experimento H1a neste computador
 cd ../packed && cargo test                   # crate de colunas comprimidas (28 testes)
 cargo run --release --bin packed_bench -- --csv /tmp/packed.csv
+```
+
+## Como as peças se encaixam
+
+```mermaid
+flowchart TD
+    RFC["docs/: RFC, arquitetura, modelo de custo, metodologia"] -->|hipóteses H1a, H2, H3| ENG
+    subgraph ENG["engine/ (native_engine): MVP executável"]
+        direction LR
+        CSV["catalog: CSV"] --> PLAN["plan: plano lógico"] --> EXEC["exec: filtro, projeção, agregação, join, ordenação"]
+        EXEC --> EVAL["eval: avaliador vetorizado"]
+        EXEC -->|"≥ 7 operadores, ≥ 200k linhas, 1 thread"| JIT["jit: Cranelift, escalar ou vetorial"]
+    end
+    ENG -->|bin h1a| H1A["RESULTS-H1A e RESULTS-H1A-VEC: o JIT compensa?"]
+    ENG -.->|padrões de kernel, teste diferencial, medição| PK
+    subgraph PK["packed/: colunas comprimidas"]
+        direction LR
+        ENC["encode: FOR + bit-packing, dicionário, RLE"] --> KER["kernels sobre os códigos, NEON"] --> BM["Bitmap de seleção"]
+    end
+    PK -->|bin packed_bench| HP["RESULTS-PACKED: ler menos bytes compensa?"]
+    VER["verification/: 23 testes adversariais"] -.->|valida os contratos da especificação| RFC
+```
+
+O fluxo de decisão do JIT no executor (`engine/src/exec.rs`, função `project`):
+
+```mermaid
+flowchart LR
+    A["Projeção"] --> B{"1 thread?"}
+    B -- não --> V["avaliador vetorizado"]
+    B -- sim --> C{"≥ 200k linhas?"}
+    C -- não --> V
+    C -- sim --> D{"≥ 7 operadores e suportada pelo JIT?"}
+    D -- não --> V
+    D -- sim --> E{"compilou?"}
+    E -- erro --> V
+    E -- ok --> J["kernel JIT"]
 ```
 
 ## Decisões arquiteturais
@@ -90,9 +126,38 @@ cargo run --release --bin ndq -- bench    # microbenchmarks de laptop
 
 **Limites declarados.** O orçamento de memória cobre só a tabela de build do join e o buffer de runs da ordenação; entradas, lado de probe e saídas são `Vec<Batch>` totalmente materializados e não contabilizados, então o spill **não limita** o uso total de RAM. Agregação, join e ordenação são single-thread. Ordenação externa abre todos os runs de uma vez (sem merge multi-passada; pode estourar `ulimit -n` com dados ~250x o orçamento). Inteiros somam com wrap silencioso. Não há parser SQL (planos são montados em Rust; o `ndq csv` aceita só um filtro simples). Agregação não faz spill. LLVM, TPC-H SF100 e ClickBench 100M não foram feitos; o JIT só atua em projeções single-thread (ver acima). `ndq bench` mede um único laptop e **não valida** H1a/H1b, H2 nem H3; no Apple Silicon medido, o kernel NEON `gt_i64` empatou com o scalar autovetorizado (0,97x).
 
+## Crate `packed/`: filtros sobre colunas comprimidas
+
+Roda comparações e agregados **direto nos dados comprimidos**, sem decodificar para `i64`.
+
+```mermaid
+flowchart LR
+    V["Vec de i64"] --> F["FOR + bit-packing: blocos de 1024, largura 0 a 64"]
+    V --> D["Dicionário: Int64 e Utf8"]
+    V --> R["RLE: runs"]
+    F -->|"filter_cmp: NEON nas larguras 2, 4, 8, 16, 32, 64"| B["Bitmap"]
+    F -->|"outras larguras: laço escalar"| B
+    D -->|"compara códigos"| B
+    R -->|"O de runs: sum, count, min, max"| B2["agregado ou Bitmap"]
+```
+
+| Módulo | Conteúdo |
+| --- | --- |
+| `bitpack`, `simd` | Coluna FOR + bit-packing, kernel escalar de referência e kernel NEON |
+| `dict` | Dicionário ordenado; igualdade, intervalo e IN sobre os códigos |
+| `rle` | Runs; agregados em tempo proporcional ao número de runs |
+| `bitmap` | Bitmap de seleção (bits além de `len` sempre zero) |
+
+Resultado ([RESULTS-PACKED](docs/RESULTS-PACKED.md)): as duas hipóteses passam na regra escrita antes das medições, mas as margens iniciais (23x e 6,8x) eram em boa parte baseline fraco. Com baselines justos, em largura 16 e 64M linhas: ~7,5x contra decodificar e varrer, ~3,8x contra varredura NEON sem compressão. Em largura 64 (sem compressão) o ganho some. **Limites:** um laptop Apple Silicon ocupado; x86/AVX2 nunca compilado; Miri não rodado; larguras 3, 5–7, 9–15, 17–31 e 33–63 usam laço escalar; RLE e dicionário sem benchmark. Já existem DuckDB, Parquet e FastLanes: o valor aqui é a medição e o código didático, não ineditismo.
+
 ## Próximos marcos
 
-A RFC planeja, após esta revisão adversarial, construir a IR e o runtime básico, integrar compiladores JIT, calibrar o modelo de custo em cada arquitetura e executar auditorias de segurança e benchmarks completos. A “Phase 2” do roteiro de implementação da RFC designa os futuros backends JIT; é distinta desta Fase 2 de revisão. Cada hipótese só deve ser considerada validada quando os critérios e testbeds de [BENCHMARK_METHODOLOGY.md](docs/BENCHMARK_METHODOLOGY.md) forem executados e os resultados forem publicados.
+A RFC planeja, após esta revisão adversarial, construir a IR e o runtime básico, integrar compiladores JIT, calibrar o modelo de custo em cada arquitetura e executar auditorias de segurança e benchmarks completos. A “Phase 2” do roteiro de implementação da RFC designa os futuros backends JIT; é distinta desta Fase 2 de revisão. Próximos passos concretos, em aberto:
+- `packed/`: pôr no `packed_bench` os controles que a revisão fez à parte (varredura NEON sem compressão e decodificador por largura); kernels para as larguras sem NEON; benchmark de RLE e dicionário.
+- `engine/`: isolar se o ganho do JIT vetorial vem de SIMD ou de menos iterações; guarda de profundidade em `optimize`, `Clone` e `Drop`.
+- Validar em x86 (nada disso foi compilado ou medido fora do Apple Silicon).
+
+Cada hipótese só deve ser considerada validada quando os critérios e testbeds de [BENCHMARK_METHODOLOGY.md](docs/BENCHMARK_METHODOLOGY.md) forem executados e os resultados forem publicados.
 
 ## Licença
 
