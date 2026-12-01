@@ -79,6 +79,13 @@ impl PackedColumn {
         n
     }
 
+    /// `(base, width, packed words)` of block `b`; lets a benchmark write its own decoder. The slice runs to
+    /// the end of the column's word buffer, so a caller reads only the first `ceil(len * width / 64)` words.
+    pub fn block_parts(&self, b: usize) -> (i64, u32, &[u64]) {
+        let blk = self.blocks[b];
+        (blk.base, blk.width, &self.words[blk.word_off..])
+    }
+
     pub fn len(&self) -> usize {
         self.len
     }
