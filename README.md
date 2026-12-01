@@ -153,7 +153,7 @@ Resultado ([RESULTS-PACKED](docs/RESULTS-PACKED.md)): as duas hipóteses passam 
 ## Próximos marcos
 
 A RFC planeja, após esta revisão adversarial, construir a IR e o runtime básico, integrar compiladores JIT, calibrar o modelo de custo em cada arquitetura e executar auditorias de segurança e benchmarks completos. A “Phase 2” do roteiro de implementação da RFC designa os futuros backends JIT; é distinta desta Fase 2 de revisão. Próximos passos concretos, em aberto:
-- `packed/`: pôr no `packed_bench` os controles que a revisão fez à parte (varredura NEON sem compressão e decodificador por largura); kernels para as larguras sem NEON; benchmark de RLE e dicionário.
+- `packed/`: os controles `a2`/`b3` já estão no `packed_bench` (execução 3), mas mais fracos que os da revisão; falta um `a2` limitado por banda e um `b3` com varredura NEON; kernels para as larguras sem NEON; benchmark de RLE e dicionário.
 - `engine/`: isolar se o ganho do JIT vetorial vem de SIMD ou de menos iterações; guarda de profundidade em `optimize`, `Clone` e `Drop`.
 - Validar em x86 (nada disso foi compilado ou medido fora do Apple Silicon).
 

@@ -5,7 +5,9 @@ H-P1: o menor `b2/c` em largura ≤ 16 foi **23,3x** (piso da regra: 1,5x). H-P2
 **Margens com baselines justos (revisão independente, controle feito uma vez, máquina ocupada, load 6,25, 64M linhas, largura 16):**
 H-P2 contra uma varredura NEON de `Vec<i64>`: **~3,8x** (largura 8: ~7x; largura 32: ~1,9–2,0x; largura 64: ~1,0x, o mesmo kernel nos mesmos bytes).
 H-P1 contra decodificador especializado por largura + varredura NEON: **~7,5x** (largura 8: ~11,8x). O piso inferido com decodificador gratuito é ≥ 2,7x em largura 16.
-As duas hipóteses seguem passando; os números de 23,3x e 6,8x acima são em boa parte artefato de baseline fraco. Esse controle não está no repositório como código.
+As duas hipóteses seguem passando; os números de 23,3x e 6,8x acima são em boa parte artefato de baseline fraco.
+**Execução 3 (2026-11-30, load 8,4–9,6) põe dois controles no binário (`a2`, `b3`), mas eles saíram mais fracos que os da revisão:**
+`a2/c` mínimo 5,3x e `b3/c` mínimo 17,0x em largura ≤ 16 (ver "Execução 3"). As margens da revisão (~3,8x e ~7,5x) continuam sendo o limite mais apertado.
 
 **Mas a regra, como foi escrita, não testou a tese de que ler menos bytes ganha quando a varredura é limitada pela memória.**
 Os dois baselines são limitados por CPU: `a` custa ~0,20 ns por tupla (~41 GB/s) em **todo** N, de 64K (cabe no cache) a 64M, e
@@ -106,6 +108,37 @@ Controle "mesmo tipo de kernel, menos bytes": `c` em largura 64 dividido por `c`
 A razão cresce de 64K para 64M só por um fator de ~1,1–1,4: é o quanto o kernel de largura 64 perde ao sair do cache. Nada aqui mostra
 uma largura estreita ficando mais rápida com N grande; o que muda é o denominador de referência, não o kernel estreito.
 
+## Execução 3: controles no binário (`a2`, `b3`)
+
+Mesma grade e mesmo binário, mais dois braços (commit desta mudança; regra pré-registrada inalterada):
+
+| Braço | O que faz |
+| --- | --- |
+| `a2` | varre o `Vec<i64>` com comparações NEON de 64 bits explícitas (fora do aarch64, igual a `a`) |
+| `b3` | decodificador especializado por largura num buffer de 1024 valores na pilha e depois **a mesma varredura escalar de `a`** |
+
+Uma execução completa, máquina mais ocupada que nas execuções 1–2 (`uptime`: load 9,62 no início, 9,14 no fim). A regra pré-registrada também passa
+nesta execução: H-P1 `b2/c` mínimo 21,05 (96 pontos), H-P2 `a/c` mínimo 6,42 (24 pontos). Faixa = mín–máx sobre 3 seletividades × `Gt`/`Eq`
+(medianas recalculadas do CSV).
+
+| Largura | N | `c` ns/t | `a2` ns/t | `b3` ns/t | `a2/c` | `b3/c` |
+| --- | --- | --- | --- | --- | --- | --- |
+| 8 | 64M | 0,016–0,019 | 0,17–0,20 | 0,44–0,51 | 10,3–11,4 | 26,1–29,0 |
+| 16 | 64K | 0,023–0,029 | 0,17–0,21 | 0,59–0,74 | 7,0–8,2 | 24,8–29,0 |
+| 16 | 16M | 0,031–0,040 | 0,17–0,21 | 0,60–0,73 | 4,7–6,8 | 17,0–23,6 |
+| 16 | 64M | 0,031–0,036 | 0,17–0,20 | 0,61–0,69 | 5,3–6,0 | 18,6–19,8 |
+| 32 | 64M | 0,058–0,067 | 0,17–0,20 | 0,72–0,84 | 2,7–3,0 | 12,0–12,8 |
+| 64 | 64M | 0,117–0,137 | 0,17–0,21 | 0,33–0,39 | 1,4–1,6 | 2,8–2,9 |
+
+Mínimos em largura ≤ 16: `a2/c` 5,32 (64M, 24 pontos), `b3/c` 16,97 (todo N, 96 pontos). Nenhum ponto abaixo dos pisos 1,2 / 1,5.
+
+- **`a2` mal melhora `a`** (~0,17–0,18 contra ~0,20–0,22 ns/t) e continua com custo constante de 64K a 64M (~45 GB/s): ainda limitado
+  por instrução, não por banda. A revisão chegou a ~3,8x com um kernel melhor; este `a2` não o reproduz. A tese de memória segue sem teste direto.
+- **`b3` herda a varredura escalar de `a`** (~0,20 ns/t só nela), então nunca fica abaixo disso; em largura 32 empata com `b2`.
+  Não é o controle "decodificador especializado + varredura NEON" da revisão (~7,5x). Juntar `unpack` com a varredura de `a2` é o próximo controle.
+- `c` está ~10–30% mais lento que nas execuções 1–2 nos mesmos pontos (largura 16, 64M: 0,031–0,036 contra 0,028), coerente com o load maior;
+  as razões contra `a`/`b2` caíram na mesma proporção.
+
 ## O que explica os números (e o que não explicam)
 
 - **`a` não é limitado por memória.** Custa ~0,20 ns/t (~41 GB/s) tanto em 64K quanto em 64M (512 MB). O laço
@@ -153,10 +186,11 @@ uma largura estreita ficando mais rápida com N grande; o que muda é o denomina
 - Só `Gt` e `Eq` foram cronometrados; os outros quatro operadores passam pelos mesmos três primitivos mais uma inversão de palavra.
 - K é calibrado no braço mais rápido; em 64M, K = 1 a 4, e cada amostra de `c` leva de 1 a 7 ms.
 - Micro-resultados de RLE e dicionário não foram medidos (opcionais).
-- Dados brutos: `docs/results/packed-run{1,2}.csv` e `.txt` (a primeira linha do `.txt` é o `uptime`).
+- Dados brutos: `docs/results/packed-run{1,2,3}.csv` e `.txt` (no início do `.txt`, o `uptime`).
   Reproduzir: `cd packed && cargo build --release --bin packed_bench && ./target/release/packed_bench --csv saida.csv`.
 
 ## Consequência para o plano
 
 A regra manda seguir, mas a tese de memória continua sem teste direto. Os próximos controles mais baratos, nesta ordem:
-(1) e (2) já foram medidos pela revisão (ver o veredito no topo); falta colocá-los no `packed_bench`; (3) kernels para larguras ímpares ou um desempacotador genérico vetorizado.
+(1) e (2) foram medidos pela revisão e entraram no `packed_bench` como `a2`/`b3` na execução 3, mas mais fracos que os da revisão;
+falta um `a2` limitado por banda e um `b3` com varredura NEON; (3) kernels para larguras ímpares ou um desempacotador genérico vetorizado.
